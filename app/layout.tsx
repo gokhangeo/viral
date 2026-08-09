@@ -14,8 +14,8 @@ export async function generateMetadata(): Promise<Metadata> {
     description,
     manifest: "/manifest.json",
     icons: { icon: "/favicon.svg", shortcut: "/favicon.svg" },
-    openGraph: { title, description, type: "website", locale: "tr_TR", url: origin, images: [{ url: `${origin}/og.png`, width: 1732, height: 909, alt: "Viral sosyal medya gündem merkezi" }] },
-    twitter: { card: "summary_large_image", title, description, images: [`${origin}/og.png`] },
+    openGraph: { title, description, type: "website", locale: "tr_TR", url: origin, images: [{ url: `${origin}/og-v2.png`, width: 1732, height: 909, alt: "Viral YouTube Türkiye güncel video keşfi" }] },
+    twitter: { card: "summary_large_image", title, description, images: [`${origin}/og-v2.png`] },
   };
 }
 

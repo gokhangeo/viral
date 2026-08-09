@@ -228,11 +228,14 @@ export async function GET(request: Request) {
   ]);
 
   const popularVideos = popularResult.status === "fulfilled" ? popularResult.value : [];
-  const videos = [...popularVideos, ...results
+  const rssVideos = results
     .slice(0, YOUTUBE_FEEDS.length)
-    .flatMap((result) => result.status === "fulfilled" ? result.value as VideoItem[] : [])]
+    .flatMap((result) => result.status === "fulfilled" ? result.value as VideoItem[] : []);
+  // Resmî YouTube popüler listesi varsa yalnızca onu göster. RSS kanalları,
+  // anahtar tanımlı olmadığı veya API geçici olarak yanıt vermediği zaman yedektir.
+  const videos = (popularVideos.length ? popularVideos : rssVideos)
     .filter((item, index, all) => all.findIndex((other) => other.id === item.id) === index)
-    .sort((a, b) => (b.viralScore ?? -1) - (a.viralScore ?? -1));
+    .sort((a, b) => (b.views ?? -1) - (a.views ?? -1));
 
   const newsResult = results.at(-1);
   const news = newsResult?.status === "fulfilled" ? newsResult.value as NewsItem[] : [];
@@ -250,6 +253,7 @@ export async function GET(request: Request) {
   const payload = {
     generatedAt: new Date().toISOString(),
     videos,
+    discoveryMode: popularVideos.length ? "youtube-most-popular" : "rss-fallback",
     news,
     trends: buildTrends(videos),
     statuses,
