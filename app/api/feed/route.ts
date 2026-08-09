@@ -39,7 +39,10 @@ const YOUTUBE_FEEDS = [
   { name: "CNN TÜRK", url: "https://www.youtube.com/feeds/videos.xml?user=CNNturk" },
 ];
 
-const NEWS_FEED = "https://news.google.com/rss?hl=tr&gl=TR&ceid=TR:tr";
+const NEWS_FEEDS = [
+  "https://news.google.com/rss?hl=tr&gl=TR&ceid=TR:tr",
+  "https://www.trthaber.com/sondakika_articles.rss",
+];
 const CACHE_MS = 10 * 60 * 1000;
 let memoryCache: { at: number; payload: unknown } | null = null;
 
@@ -142,8 +145,15 @@ async function readYouTubeFeed(feed: (typeof YOUTUBE_FEEDS)[number]) {
 }
 
 async function readNews() {
-  const xml = await fetchText(NEWS_FEED);
-  const entries = xml.match(/<item>[\s\S]*?<\/item>/g) ?? [];
+  let entries: string[] = [];
+  for (const url of NEWS_FEEDS) {
+    try {
+      const xml = await fetchText(url);
+      entries = xml.match(/<item(?:\s[^>]*)?>[\s\S]*?<\/item>/g) ?? [];
+      if (entries.length) break;
+    } catch { /* Bir kaynak erişilemezse izinli yedek RSS ile devam et. */ }
+  }
+  if (!entries.length) throw new Error("Haber RSS kaynaklarına erişilemedi");
   return entries.slice(0, 14).map((entry, index): NewsItem => {
     const fullTitle = textBetween(entry, "title");
     const parts = fullTitle.split(" - ");
