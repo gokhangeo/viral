@@ -126,14 +126,14 @@ export default function Home() {
   const [, , setHistory] = useStoredList("viral_history");
   const sentinel = useRef<HTMLDivElement>(null);
 
-  const load = useCallback(async (manual = false) => {
+  const load = useCallback(async (manual = false, notify = manual) => {
     setLoading(true); setError("");
     try {
       const response = await fetch(`/api/feed${manual ? `?refresh=${Date.now()}` : ""}`, { cache: manual ? "no-store" : "default" });
       if (!response.ok) throw new Error(`Sunucu ${response.status} yanıtı verdi`);
       const next: Feed = await response.json();
       setFeed((current) => {
-        if (manual) {
+        if (notify) {
           const newCount = current ? next.videos.filter((video) => !current.videos.some((old) => old.id === video.id)).length : next.videos.length;
           setToast(newCount ? `${newCount} yeni video bulundu` : `Akış güncel · ${next.videos.length} video kontrol edildi`);
         }
@@ -143,7 +143,7 @@ export default function Home() {
     finally { setLoading(false); }
   }, []);
 
-  useEffect(() => { load(); navigator.serviceWorker?.register("/service-worker.js").catch(() => undefined); }, [load]);
+  useEffect(() => { load(true, false); navigator.serviceWorker?.register("/service-worker.js").catch(() => undefined); }, [load]);
   useEffect(() => {
     const saved = localStorage.getItem("viral_theme");
     const next = saved === "light" ? "light" : "dark";
