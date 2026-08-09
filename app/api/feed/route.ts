@@ -48,7 +48,7 @@ const NEWS_FEEDS = [
   "https://news.google.com/rss?hl=tr&gl=TR&ceid=TR:tr",
   "https://www.trthaber.com/sondakika_articles.rss",
 ];
-const CACHE_MS = 10 * 60 * 1000;
+const CACHE_MS = 2 * 60 * 1000;
 let memoryCache: { at: number; payload: unknown } | null = null;
 
 function decodeXml(value = "") {
@@ -104,6 +104,28 @@ function calculateViralScore(views: number | null, publishedAt: string) {
   const velocityPart = Math.min(35, Math.log10(Math.max(velocity, 1)) * 9);
   const freshness = Math.max(0, 10 - ageHours / 3);
   return Math.max(0, Math.min(100, Math.round(viewPart + velocityPart + freshness)));
+}
+
+async function readYouTubePopular(force = false): Promise<VideoItem[]> {
+  const apiKey = process.env.YOUTUBE_API_KEY;
+  if (!apiKey) return [];
+  const params = new URLSearchParams({ part: "snippet,statistics", chart: "mostPopular", regionCode: "TR", maxResults: "50", key: apiKey });
+  const response = await fetch(`https://www.googleapis.com/youtube/v3/videos?${params}`, { cache: force ? "no-store" : "default" });
+  if (!response.ok) throw new Error(`YouTube Data API ${response.status}`);
+  const data = await response.json() as { items?: Array<{ id: string; snippet: { title: string; channelTitle: string; publishedAt: string; tags?: string[]; thumbnails?: Record<string, { url: string }> }; statistics?: { viewCount?: string; likeCount?: string; commentCount?: string } }> };
+  return (data.items ?? []).map((item) => {
+    const views = item.statistics?.viewCount ? Number(item.statistics.viewCount) : null;
+    const likes = item.statistics?.likeCount ? Number(item.statistics.likeCount) : null;
+    const comments = item.statistics?.commentCount ? Number(item.statistics.commentCount) : null;
+    return {
+      id: item.id, platform: "youtube", title: item.snippet.title, creator: item.snippet.channelTitle,
+      creatorAvatar: null, thumbnail: item.snippet.thumbnails?.maxres?.url || item.snippet.thumbnails?.high?.url || `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`,
+      originalUrl: `https://www.youtube.com/watch?v=${item.id}`, embedUrl: `https://www.youtube-nocookie.com/embed/${item.id}?autoplay=1&rel=0`,
+      views: Number.isFinite(views) ? views : null, likes: Number.isFinite(likes) ? likes : null, comments: Number.isFinite(comments) ? comments : null, shares: null,
+      publishedAt: item.snippet.publishedAt, category: categoryFor(item.snippet.title), region: "TR", tags: item.snippet.tags?.slice(0, 8) || tagsFor(item.snippet.title),
+      viralScore: calculateViralScore(Number.isFinite(views) ? views : null, item.snippet.publishedAt), embedAllowed: true, source: "YouTube Data API · Türkiye Popüler",
+    };
+  });
 }
 
 async function fetchText(url: string, force = false) {
@@ -200,25 +222,26 @@ export async function GET(request: Request) {
     return Response.json(memoryCache.payload, { headers: { "x-viral-cache": "HIT", "cache-control": "public, max-age=120" } });
   }
 
-  const results = await Promise.allSettled([
-    ...YOUTUBE_FEEDS.map((feed) => readYouTubeFeed(feed, force)),
-    readNews(force),
+  const [popularResult, results] = await Promise.all([
+    Promise.allSettled([readYouTubePopular(force)]).then((items) => items[0]),
+    Promise.allSettled([...YOUTUBE_FEEDS.map((feed) => readYouTubeFeed(feed, force)), readNews(force)]),
   ]);
 
-  const videos = results
+  const popularVideos = popularResult.status === "fulfilled" ? popularResult.value : [];
+  const videos = [...popularVideos, ...results
     .slice(0, YOUTUBE_FEEDS.length)
-    .flatMap((result) => result.status === "fulfilled" ? result.value as VideoItem[] : [])
+    .flatMap((result) => result.status === "fulfilled" ? result.value as VideoItem[] : [])]
     .filter((item, index, all) => all.findIndex((other) => other.id === item.id) === index)
     .sort((a, b) => (b.viralScore ?? -1) - (a.viralScore ?? -1));
 
   const newsResult = results.at(-1);
   const news = newsResult?.status === "fulfilled" ? newsResult.value as NewsItem[] : [];
-  const statuses = YOUTUBE_FEEDS.map((feed, index) => ({
+  const statuses = [{ service: "YouTube Türkiye Popüler", platform: "youtube" as const, ok: popularVideos.length > 0, count: popularVideos.length }, ...YOUTUBE_FEEDS.map((feed, index) => ({
     service: feed.name,
     platform: "youtube",
     ok: results[index].status === "fulfilled",
     count: results[index].status === "fulfilled" ? (results[index] as PromiseFulfilledResult<VideoItem[]>).value.length : 0,
-  }));
+  }))];
   statuses.push(
     { service: "X public discovery", platform: "x", ok: false, count: 0 },
     { service: "TikTok public discovery", platform: "tiktok", ok: false, count: 0 },
@@ -236,5 +259,5 @@ export async function GET(request: Request) {
     },
   };
   memoryCache = { at: Date.now(), payload };
-  return Response.json(payload, { headers: { "cache-control": force ? "no-store" : "public, max-age=120, s-maxage=600, stale-while-revalidate=300", "x-viral-cache": force ? "FORCED" : "MISS" } });
+  return Response.json(payload, { headers: { "cache-control": force ? "no-store" : "public, max-age=30, s-maxage=120, stale-while-revalidate=60", "x-viral-cache": force ? "FORCED" : "MISS" } });
 }

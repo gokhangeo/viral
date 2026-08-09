@@ -143,7 +143,7 @@ export default function Home() {
   }, []);
 
   useEffect(() => { load(); navigator.serviceWorker?.register("/service-worker.js").catch(() => undefined); }, [load]);
-  useEffect(() => { const timer = window.setInterval(() => load(), 10 * 60 * 1000); return () => clearInterval(timer); }, [load]);
+  useEffect(() => { const timer = window.setInterval(() => load(true), 2 * 60 * 1000); return () => clearInterval(timer); }, [load]);
   useEffect(() => { const observer = new IntersectionObserver(([entry]) => entry.isIntersecting && setVisible((count) => count + PAGE_SIZE), { rootMargin: "400px" }); if (sentinel.current) observer.observe(sentinel.current); return () => observer.disconnect(); }, []);
   useEffect(() => { if (!toast) return; const timer = window.setTimeout(() => setToast(""), 3200); return () => clearTimeout(timer); }, [toast]);
 
