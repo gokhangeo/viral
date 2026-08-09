@@ -109,7 +109,7 @@ export default function Home() {
   const [feed, setFeed] = useState<Feed | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  const [platforms, setPlatforms] = useState<Platform[]>(["youtube", "x", "tiktok"]);
+  const [platforms, setPlatforms] = useState<Platform[]>(["youtube"]);
   const [category, setCategory] = useState("Tümü");
   const [time, setTime] = useState("Bugün");
   const [sort, setSort] = useState("viral");
@@ -118,6 +118,7 @@ export default function Home() {
   const [visible, setVisible] = useState(PAGE_SIZE);
   const [active, setActive] = useState<Video | null>(null);
   const [view, setView] = useState<"home" | "flow" | "favorites" | "news">("home");
+  const [toast, setToast] = useState("");
   const [interests, toggleInterest] = useStoredList("viral_interests");
   const [favorites, toggleFavorite] = useStoredList("viral_favorites");
   const [watchLater, toggleWatchLater] = useStoredList("viral_watch_later");
@@ -129,7 +130,14 @@ export default function Home() {
     try {
       const response = await fetch(`/api/feed${manual ? `?refresh=${Date.now()}` : ""}`, { cache: manual ? "no-store" : "default" });
       if (!response.ok) throw new Error(`Sunucu ${response.status} yanıtı verdi`);
-      setFeed(await response.json());
+      const next: Feed = await response.json();
+      setFeed((current) => {
+        if (manual) {
+          const newCount = current ? next.videos.filter((video) => !current.videos.some((old) => old.id === video.id)).length : next.videos.length;
+          setToast(newCount ? `${newCount} yeni video bulundu` : `Akış güncel · ${next.videos.length} video kontrol edildi`);
+        }
+        return next;
+      });
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Veri bağlantısı kurulamadı"); }
     finally { setLoading(false); }
   }, []);
@@ -137,6 +145,7 @@ export default function Home() {
   useEffect(() => { load(); navigator.serviceWorker?.register("/service-worker.js").catch(() => undefined); }, [load]);
   useEffect(() => { const timer = window.setInterval(() => load(), 10 * 60 * 1000); return () => clearInterval(timer); }, [load]);
   useEffect(() => { const observer = new IntersectionObserver(([entry]) => entry.isIntersecting && setVisible((count) => count + PAGE_SIZE), { rootMargin: "400px" }); if (sentinel.current) observer.observe(sentinel.current); return () => observer.disconnect(); }, []);
+  useEffect(() => { if (!toast) return; const timer = window.setTimeout(() => setToast(""), 3200); return () => clearTimeout(timer); }, [toast]);
 
   const filtered = useMemo(() => {
     if (!feed) return [];
@@ -152,62 +161,72 @@ export default function Home() {
   const top = useMemo(() => (feed?.videos ?? []).slice().sort((a, b) => (b.viralScore ?? -1) - (a.viralScore ?? -1)).slice(0, 10), [feed]);
   const play = (video: Video) => { setActive(video); setHistory((current: string[]) => { const next = [video.id, ...current.filter((id) => id !== video.id)].slice(0, 50); localStorage.setItem("viral_history", JSON.stringify(next)); return next; }); };
   const navigatePlayer = (delta: number) => { if (!active || !filtered.length) return; const index = filtered.findIndex((video) => video.id === active.id); setActive(filtered[(index + delta + filtered.length) % filtered.length]); };
-  const submitSearch = (event: React.FormEvent) => { event.preventDefault(); setSearch(query.trim()); setVisible(PAGE_SIZE); setView("home"); };
-  const togglePlatform = (platform: Platform) => setPlatforms((current) => current.includes(platform) ? current.length === 1 ? current : current.filter((item) => item !== platform) : [...current, platform]);
+  const submitSearch = (event: React.FormEvent) => { event.preventDefault(); const next = query.trim(); setSearch(next); setCategory("Tümü"); setPlatforms(["youtube"]); setTime("Bu Hafta"); setVisible(PAGE_SIZE); setView("home"); };
+  const resetDiscovery = () => { setSearch(""); setQuery(""); setCategory("Tümü"); setPlatforms(["youtube"]); setTime("Bu Hafta"); setVisible(PAGE_SIZE); };
+  const openView = (next: typeof view) => { if (next !== "favorites") resetDiscovery(); else { setSearch(""); setQuery(""); setCategory("Tümü"); } setView(next); };
+  const selectCategory = (next: string) => { setCategory(next); setSearch(""); setQuery(""); setPlatforms(["youtube"]); setTime("Bu Hafta"); setVisible(PAGE_SIZE); setView("home"); };
+  const platformAvailable = (platform: Platform) => platform === "youtube" || Boolean(feed?.statuses.some((status) => status.platform === platform && status.ok && status.count > 0));
+  const togglePlatform = (platform: Platform) => {
+    if (!platformAvailable(platform)) { setToast(`${platform === "x" ? "X" : "TikTok"} akışı resmî erişim olmadığı için şu an kısıtlı`); return; }
+    setPlatforms((current) => current.includes(platform) ? current.length === 1 ? current : current.filter((item) => item !== platform) : [...current, platform]);
+  };
+  const categoryCount = (item: string) => feed?.videos.filter((video) => item === "Tümü" || video.category === item).length ?? 0;
 
   return <main>
     <header className="topbar">
-      <a className="brand" href="#top" onClick={() => setView("home")}><span className="brand-mark">V</span><span><b>VİRAL</b><small>Günün Sosyal Medya Gündemi</small></span></a>
+      <a className="brand" href="#top" onClick={() => openView("home")}><span className="brand-mark">V</span><span><b>VİRAL</b><small>Günün Sosyal Medya Gündemi</small></span></a>
       <form className="search" onSubmit={submitSearch}><button type="submit" className="search-submit" aria-label="Aramayı çalıştır">⌕</button><input value={query} onInput={(e) => setQuery(e.currentTarget.value)} onChange={(e) => setQuery(e.target.value)} placeholder="Gündemde ne var?" aria-label="Video ve gündem ara"/><kbd>ENTER</kbd></form>
-      <div className="header-actions"><span className="live"><i/> CANLI</span><span className="updated">Son güncelleme <b>{feed ? new Date(feed.generatedAt).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }) : "—"}</b></span><button className="refresh" onClick={() => load(true)} disabled={loading}>↻ <span>Şimdi Yenile</span></button></div>
+      <div className="header-actions"><span className="live"><i/> CANLI</span><span className="updated">Son güncelleme <b>{feed ? new Date(feed.generatedAt).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }) : "—"}</b></span><button className={`refresh ${loading ? "spinning" : ""}`} onClick={() => load(true)} disabled={loading}><i>↻</i> <span>{loading ? "Yenileniyor" : "Şimdi Yenile"}</span></button></div>
     </header>
 
     <div className="breaking"><strong>SON DAKİKA</strong><div>{feed?.news.filter((item) => item.importance === "ÇOK ÖNEMLİ").slice(0, 4).map((item) => <a key={item.id} href={item.url} target="_blank" rel="noreferrer"><span>●</span>{item.title}</a>) ?? <span>Güncel kaynaklar taranıyor…</span>}</div></div>
 
     <div className="app-shell" id="top">
       <aside className="left-rail">
+        <div className="rail-orbit"><span>V</span><div><b>Keşif Merkezi</b><small>CANLI VERİ AKIŞI</small></div><i/></div>
         <nav aria-label="Ana navigasyon">
-          <button className={view === "home" ? "active" : ""} onClick={() => { setSearch(""); setQuery(""); setView("home"); }}><span>⌂</span> Ana Sayfa</button>
-          <button className={view === "flow" ? "active" : ""} onClick={() => setView("flow")}><span>ϟ</span> Akış</button>
-          <button className={view === "favorites" ? "active" : ""} onClick={() => { setSearch(""); setQuery(""); setView("favorites"); }}><span>☆</span> Favorilerim <em>{favorites.length}</em></button>
-          <button className={view === "news" ? "active" : ""} onClick={() => setView("news")}><span>▤</span> Gündem</button>
+          <button className={view === "home" ? "active" : ""} onClick={() => openView("home")}><span>⌂</span><b>Ana Sayfa<small>Günün en viralleri</small></b></button>
+          <button className={view === "flow" ? "active" : ""} onClick={() => openView("flow")}><span>ϟ</span><b>Dikey Keşif<small>Kaydır, izle, keşfet</small></b></button>
+          <button className={view === "favorites" ? "active" : ""} onClick={() => openView("favorites")}><span>☆</span><b>Favorilerim<small>Kaydettiğin videolar</small></b><em>{favorites.length}</em></button>
+          <button className={view === "news" ? "active" : ""} onClick={() => openView("news")}><span>▤</span><b>Gündem<small>Son dakika gelişmeleri</small></b></button>
         </nav>
-        <section className="rail-section"><h3>PLATFORMLAR</h3>{(["youtube", "x", "tiktok"] as Platform[]).map((item) => <label key={item} className={`check ${item}`}><input type="checkbox" checked={platforms.includes(item)} onChange={() => togglePlatform(item)}/><i/>{item === "youtube" ? "YouTube" : item === "x" ? "X" : "TikTok"}</label>)}</section>
-        <section className="rail-section categories"><h3>KATEGORİLER</h3>{CATEGORIES.slice(0, 8).map((item) => <button key={item} className={category === item ? "active" : ""} onClick={() => { setCategory(item); setVisible(PAGE_SIZE); }}><span>{item === "Tümü" ? "🔥" : item === "Spor" ? "⚽" : item === "Teknoloji" ? "⌘" : "•"}</span>{item}</button>)}</section>
+        <section className="rail-section"><h3>PLATFORMLAR <span>CANLI</span></h3>{(["youtube", "x", "tiktok"] as Platform[]).map((item) => <button key={item} className={`platform-row ${item} ${platforms.includes(item) ? "active" : ""} ${!platformAvailable(item) ? "limited" : ""}`} onClick={() => togglePlatform(item)}><i>{item === "youtube" ? "▶" : item === "x" ? "𝕏" : "♪"}</i><b>{item === "youtube" ? "YouTube" : item === "x" ? "X" : "TikTok"}<small>{platformAvailable(item) ? `${feed?.statuses.filter((s) => s.platform === item).reduce((sum, s) => sum + s.count, 0) ?? 0} içerik` : "Erişim kısıtlı"}</small></b><span>{platformAvailable(item) ? platforms.includes(item) ? "✓" : "+" : "⌁"}</span></button>)}</section>
+        <section className="rail-section categories"><h3>KATEGORİLER <span>KEŞFET</span></h3>{CATEGORIES.filter((item) => item === "Tümü" || categoryCount(item) > 0).slice(0, 8).map((item) => <button key={item} className={category === item ? "active" : ""} onClick={() => selectCategory(item)}><span>{item === "Tümü" ? "🔥" : item === "Spor" ? "⚽" : item === "Teknoloji" ? "⌘" : item === "Müzik" ? "♫" : "•"}</span><b>{item}</b><em>{categoryCount(item)}</em></button>)}</section>
         <div className="country"><span>🇹🇷</span><div><small>VARSAYILAN BÖLGE</small><b>Türkiye</b></div><button aria-label="Bölgeyi değiştir">⌄</button></div>
       </aside>
 
-      <section className="content">
+      <section className="content view-enter" key={view}>
         {view === "news" ? <>
           <div className="section-heading"><div><span className="eyebrow">CANLI HABER AKIŞI</span><h1>Günün önemli gelişmeleri</h1></div><p>Kaynak özetleri · Türkiye ve dünya</p></div>
           <div className="news-list">{feed?.news.map((item) => <article className="news-wide" key={item.id}><span className={`importance ${item.importance === "ÇOK ÖNEMLİ" ? "urgent" : ""}`}>● {item.importance}</span><h2>{item.title}</h2><p>{item.summary}</p><footer><span>{item.category} · {timeAgo(item.publishedAt)}</span><a href={item.url} target="_blank" rel="noreferrer">{item.source} ↗</a></footer></article>)}</div>
         </> : view === "flow" ? <>
           <div className="section-heading"><div><span className="eyebrow">DİKEY KEŞİF</span><h1>🔥 Akış</h1></div><p>Kaydır · Ok tuşlarını kullan</p></div>
-          <div className="vertical-flow">{filtered.slice(0, visible).map((video) => <article key={video.id} className="flow-item" style={{ backgroundImage: `linear-gradient(0deg, rgba(5,7,13,.98), rgba(5,7,13,.12)), url(${video.thumbnail})` }}><button onClick={() => play(video)} aria-label="Videoyu izle">▶</button><div><span>{viralLabel(video.viralScore).text}</span><h2>{video.title}</h2><p>{video.creator} · {formatNumber(video.views)} izlenme</p></div></article>)}</div>
+          {filtered.length ? <div className="vertical-flow">{filtered.slice(0, visible).map((video) => <article key={video.id} className="flow-item" style={{ backgroundImage: `linear-gradient(0deg, rgba(5,7,13,.98), rgba(5,7,13,.12)), url(${video.thumbnail})` }}><button onClick={() => play(video)} aria-label="Videoyu izle">▶</button><div><span>{viralLabel(video.viralScore).text}</span><h2>{video.title}</h2><p>{video.creator} · {formatNumber(video.views)} izlenme</p></div></article>)}</div> : <div className="empty"><span>ϟ</span><h3>Akış hazır, içerik bekleniyor</h3><p>Filtreleri sıfırlayıp tüm videoları yeniden getir.</p><button onClick={resetDiscovery}>Akışı Yenile</button></div>}
         </> : <>
           <section className="hero-heading"><div><span className="eyebrow"><i/> TÜRKİYE · CANLI GÜNDEM</span><h1>{view === "favorites" ? "Favori videolarım" : <>Bugün internette<br/><em>neler patladı?</em></>}</h1><p>{view === "favorites" ? `${favorites.length} kayıtlı video` : "X, YouTube ve TikTok'tan günün en çok konuşulan videoları, tek bir akışta."}</p></div><div className="today-stat"><small>BUGÜN</small><strong>{feed?.videos.length ?? "—"}</strong><span>doğrulanmış video bulundu</span><div><b>{feed?.statuses.filter((s) => s.ok).length ?? 0}</b> kaynak aktif</div></div></section>
 
           {view === "home" && <section className="top-ten"><div className="section-title"><div><span className="pulse-dot"/><h2>GÜNÜN TOP 10 VİDEOSU</h2><small>GERÇEK ZAMANLI</small></div><span>Yatay kaydır →</span></div><div className="top-scroll">{top.map((video, index) => <VideoCard key={video.id} video={video} rank={index + 1} favorite={favorites.includes(video.id)} queued={watchLater.includes(video.id)} onPlay={() => play(video)} onFavorite={() => toggleFavorite(video.id)} onQueue={() => toggleWatchLater(video.id)}/>)}</div></section>}
 
-          <section className="feed-section"><div className="feed-head"><div><span className="eyebrow">KEŞFET</span><h2>{search ? `“${search}” sonuçları` : view === "favorites" ? "Kaydettiklerin" : "Günün öne çıkan videoları"}</h2><p>{filtered.length} gerçek video · RSS kaynakları</p></div><div className="view-switch"><button className="active">▦</button><button onClick={() => setView("flow")}>▥</button></div></div>
-            <div className="filterbar"><div className="platform-pills"><button className={platforms.length === 3 ? "active" : ""} onClick={() => setPlatforms(["youtube", "x", "tiktok"])}>Tümü</button><button className={platforms.includes("youtube") ? "active yt" : ""} onClick={() => togglePlatform("youtube")}>▶ YouTube</button><button className={platforms.includes("x") ? "active" : ""} onClick={() => togglePlatform("x")}>𝕏 X</button><button className={platforms.includes("tiktok") ? "active" : ""} onClick={() => togglePlatform("tiktok")}>♪ TikTok</button></div><select value={time} onChange={(e) => setTime(e.target.value)} aria-label="Zaman filtresi"><option>Son 1 Saat</option><option>Son 6 Saat</option><option>Bugün</option><option>Son 24 Saat</option><option>Bu Hafta</option></select><select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sıralama"><option value="viral">🔥 En Viral</option><option value="views">◉ En Çok İzlenen</option><option value="new">◷ En Yeni</option></select></div>
-            <div className="category-chips">{CATEGORIES.map((item) => <button key={item} className={category === item ? "active" : ""} onClick={() => setCategory(item)}>{item}</button>)}</div>
+          <section className="feed-section"><div className="feed-head"><div><span className="eyebrow">KEŞFET</span><h2>{search ? <>“{search}” sonuçları <button className="clear-query" onClick={() => { setSearch(""); setQuery(""); }}>× Temizle</button></> : view === "favorites" ? "Kaydettiklerin" : "Günün öne çıkan videoları"}</h2><p>{filtered.length} gerçek video · RSS kaynakları</p></div><div className="view-switch"><button className="active" title="Kart görünümü">▦</button><button onClick={() => openView("flow")} title="Dikey keşif">▥</button></div></div>
+            <div className="filterbar"><div className="platform-pills"><button className="active" onClick={() => setPlatforms(["youtube"])}>Tümü</button><button className={platforms.includes("youtube") ? "active yt" : ""} onClick={() => togglePlatform("youtube")}>▶ YouTube</button><button className="limited" onClick={() => togglePlatform("x")} title="Resmî erişim kısıtlı">𝕏 X <small>YAKINDA</small></button><button className="limited" onClick={() => togglePlatform("tiktok")} title="Resmî erişim kısıtlı">♪ TikTok <small>YAKINDA</small></button></div><select value={time} onChange={(e) => setTime(e.target.value)} aria-label="Zaman filtresi"><option>Son 1 Saat</option><option>Son 6 Saat</option><option>Bugün</option><option>Son 24 Saat</option><option>Bu Hafta</option></select><select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sıralama"><option value="viral">🔥 En Viral</option><option value="views">◉ En Çok İzlenen</option><option value="new">◷ En Yeni</option></select></div>
+            <div className="category-chips">{CATEGORIES.filter((item) => item === "Tümü" || categoryCount(item) > 0).map((item) => <button key={item} className={category === item ? "active" : ""} onClick={() => selectCategory(item)}>{item}<small>{categoryCount(item)}</small></button>)}</div>
             {error && <div className="error-banner"><b>Bağlantı kurulamadı.</b><span>{error}</span><button onClick={() => load(true)}>Tekrar dene</button></div>}
-            {loading && !feed ? <Skeletons/> : filtered.length ? <div className="video-grid">{filtered.slice(0, visible).map((video) => <VideoCard key={video.id} video={video} favorite={favorites.includes(video.id)} queued={watchLater.includes(video.id)} onPlay={() => play(video)} onFavorite={() => toggleFavorite(video.id)} onQueue={() => toggleWatchLater(video.id)}/>)}</div> : <div className="empty"><span>⌕</span><h3>Bu filtrelerle video bulunamadı</h3><p>Filtreleri genişletin veya başka bir konu arayın.</p></div>}
+            {loading && !feed ? <Skeletons/> : filtered.length ? <div className="video-grid">{filtered.slice(0, visible).map((video) => <VideoCard key={video.id} video={video} favorite={favorites.includes(video.id)} queued={watchLater.includes(video.id)} onPlay={() => play(video)} onFavorite={() => toggleFavorite(video.id)} onQueue={() => toggleWatchLater(video.id)}/>)}</div> : <div className="empty"><span>⌕</span><h3>Bu filtrelerle video bulunamadı</h3><p>Aramayı ve filtreleri tek dokunuşla temizleyebilirsin.</p><button onClick={resetDiscovery}>Tüm Videoları Göster</button></div>}
             <div ref={sentinel} className="sentinel" aria-hidden="true"/>
           </section>
         </>}
       </section>
 
       <aside className="right-rail">
-        <section className="radar"><div className="aside-head"><div><span className="radar-icon">⌁</span><h2>Gündem Radarı</h2></div><span>CANLI</span></div><p>Şu anda Türkiye ne konuşuyor?</p><div className="trend-list">{feed?.trends.map((trend) => <button key={trend.topic} onClick={() => { setQuery(trend.topic); setSearch(trend.topic); setView("home"); }}><b>{trend.rank}</b><span className={trend.direction}>↑</span><strong>{trend.topic}</strong><em>{trend.count} video</em></button>) ?? Array.from({length: 6}).map((_, i) => <div className="sk sk-line" key={i}/>)}</div></section>
+        <section className="radar"><div className="aside-head"><div><span className="radar-icon">⌁</span><h2>Gündem Radarı</h2></div><span>CANLI</span></div><p>Şu anda Türkiye ne konuşuyor?</p><div className="trend-list">{feed?.trends.map((trend) => <button className={search === trend.topic ? "active" : ""} key={trend.topic} onClick={() => { setQuery(trend.topic); setSearch(trend.topic); setCategory("Tümü"); setPlatforms(["youtube"]); setTime("Bu Hafta"); setVisible(PAGE_SIZE); setView("home"); }}><b>{trend.rank}</b><span className={trend.direction}>↑</span><strong>{trend.topic}</strong><em>{trend.count} video</em></button>) ?? Array.from({length: 6}).map((_, i) => <div className="sk sk-line" key={i}/>)}</div></section>
         <section className="daily-news"><div className="aside-head"><div><span>▤</span><h2>Önemli Gelişmeler</h2></div><button onClick={() => setView("news")}>Tümü →</button></div>{feed?.news.slice(0, 4).map((item) => <a href={item.url} target="_blank" rel="noreferrer" key={item.id}><span className={`importance ${item.importance === "ÇOK ÖNEMLİ" ? "urgent" : ""}`}>● {item.importance}</span><h3>{item.title}</h3><small>{timeAgo(item.publishedAt)} · {item.source}</small></a>)}</section>
         <section className="source-health"><div className="aside-head"><div><span>◎</span><h2>Kaynak Durumu</h2></div></div>{feed?.statuses.map((status) => <div key={status.service}><span className={status.ok ? "ok" : "warn"}>{status.ok ? "✓" : "!"}</span><strong>{status.service}</strong><em>{status.ok ? `${status.count} içerik` : "Kısıtlı"}</em></div>)}</section>
         <section className="interests"><h2>İlgi alanların</h2><p>Ana akışı kişiselleştir</p><div>{INTERESTS.map((item) => <button className={interests.includes(item) ? "active" : ""} onClick={() => toggleInterest(item)} key={item}>{interests.includes(item) ? "✓ " : "+ "}{item}</button>)}</div></section>
       </aside>
     </div>
 
-    <nav className="mobile-nav"><button className={view === "home" ? "active" : ""} onClick={() => { setSearch(""); setQuery(""); setView("home"); }}><span>⌂</span>Ana Sayfa</button><button className={view === "flow" ? "active" : ""} onClick={() => setView("flow")}><span>ϟ</span>Akış</button><button onClick={() => document.querySelector<HTMLInputElement>(".search input")?.focus()}><span>⌕</span>Ara</button><button className={view === "favorites" ? "active" : ""} onClick={() => { setSearch(""); setQuery(""); setView("favorites"); }}><span>☆</span>Favoriler</button><button className={view === "news" ? "active" : ""} onClick={() => setView("news")}><span>▤</span>Gündem</button></nav>
+    <nav className="mobile-nav"><button className={view === "home" ? "active" : ""} onClick={() => openView("home")}><span>⌂</span>Ana Sayfa</button><button className={view === "flow" ? "active" : ""} onClick={() => openView("flow")}><span>ϟ</span>Akış</button><button onClick={() => document.querySelector<HTMLInputElement>(".search input")?.focus()}><span>⌕</span>Ara</button><button className={view === "favorites" ? "active" : ""} onClick={() => openView("favorites")}><span>☆</span>Favoriler</button><button className={view === "news" ? "active" : ""} onClick={() => openView("news")}><span>▤</span>Gündem</button></nav>
+    {toast && <div className="toast" role="status"><span>✓</span>{toast}</div>}
     {active && <Player video={active} onClose={() => setActive(null)} onPrev={() => navigatePlayer(-1)} onNext={() => navigatePlayer(1)} favorite={favorites.includes(active.id)} onFavorite={() => toggleFavorite(active.id)}/>} 
   </main>;
 }

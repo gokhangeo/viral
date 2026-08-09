@@ -34,9 +34,14 @@ type NewsItem = {
 };
 
 const YOUTUBE_FEEDS = [
-  { name: "NTV", url: "https://www.youtube.com/feeds/videos.xml?user=ntv" },
-  { name: "TRT Haber", url: "https://www.youtube.com/feeds/videos.xml?user=trthaber" },
-  { name: "CNN TÜRK", url: "https://www.youtube.com/feeds/videos.xml?user=CNNturk" },
+  { name: "NTV", url: "https://www.youtube.com/feeds/videos.xml?user=ntv", category: "Gündem" },
+  { name: "TRT Haber", url: "https://www.youtube.com/feeds/videos.xml?user=trthaber", category: "Gündem" },
+  { name: "CNN TÜRK", url: "https://www.youtube.com/feeds/videos.xml?user=CNNturk", category: "Gündem" },
+  { name: "TRT Spor", url: "https://www.youtube.com/feeds/videos.xml?channel_id=UCfYNqluOf8EbQkL44otydMw", category: "Spor" },
+  { name: "Webtekno", url: "https://www.youtube.com/feeds/videos.xml?user=webtekno", category: "Teknoloji" },
+  { name: "netd müzik", url: "https://www.youtube.com/feeds/videos.xml?channel_id=UCR5wZcXtOUka8jTA57flzMg", category: "Müzik" },
+  { name: "Çok Güzel Hareketler", url: "https://www.youtube.com/feeds/videos.xml?channel_id=UCJhEfZoLs5P_idxX--yhWOA", category: "Mizah" },
+  { name: "Kanal D", url: "https://www.youtube.com/feeds/videos.xml?user=KanalD", category: "Eğlence" },
 ];
 
 const NEWS_FEEDS = [
@@ -72,14 +77,15 @@ function stripHtml(value: string) {
   return decodeXml(value.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")).slice(0, 320);
 }
 
-function categoryFor(title: string) {
+function categoryFor(title: string, fallback = "Gündem") {
   const t = title.toLocaleLowerCase("tr-TR");
   if (/futbol|maç|spor|transfer|galatasaray|fenerbahçe|beşiktaş/.test(t)) return "Spor";
   if (/teknoloji|yapay zek|telefon|otomobil|uzay|bilim/.test(t)) return "Teknoloji";
   if (/dolar|euro|altın|borsa|ekonomi|faiz|enflasyon/.test(t)) return "Ekonomi";
-  if (/müzik|şarkı|konser|sinema|dizi/.test(t)) return "Eğlence";
+  if (/müzik|şarkı|konser|klip/.test(t)) return "Müzik";
+  if (/sinema|dizi|yarışma|komedi|eğlence/.test(t)) return "Eğlence";
   if (/dünya|abd|avrupa|rusya|ukrayna|iran|israil/.test(t)) return "Dünya";
-  return "Gündem";
+  return fallback;
 }
 
 function tagsFor(title: string) {
@@ -100,17 +106,19 @@ function calculateViralScore(views: number | null, publishedAt: string) {
   return Math.max(0, Math.min(100, Math.round(viewPart + velocityPart + freshness)));
 }
 
-async function fetchText(url: string) {
-  const response = await fetch(url, {
+async function fetchText(url: string, force = false) {
+  const options: RequestInit & { cf?: { cacheTtl: number; cacheEverything: boolean } } = {
     headers: { "user-agent": "ViralGundem/1.0 (+public RSS reader)" },
-    cf: { cacheTtl: 600, cacheEverything: true },
-  } as RequestInit & { cf: { cacheTtl: number; cacheEverything: boolean } });
+  };
+  if (force) options.cache = "no-store";
+  else options.cf = { cacheTtl: 600, cacheEverything: true };
+  const response = await fetch(url, options);
   if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
   return response.text();
 }
 
-async function readYouTubeFeed(feed: (typeof YOUTUBE_FEEDS)[number]) {
-  const xml = await fetchText(feed.url);
+async function readYouTubeFeed(feed: (typeof YOUTUBE_FEEDS)[number], force = false) {
+  const xml = await fetchText(feed.url, force);
   const entries = xml.match(/<entry>[\s\S]*?<\/entry>/g) ?? [];
   return entries.map((entry): VideoItem | null => {
     const id = textBetween(entry, "yt:videoId");
@@ -134,7 +142,7 @@ async function readYouTubeFeed(feed: (typeof YOUTUBE_FEEDS)[number]) {
       comments: null,
       shares: null,
       publishedAt,
-      category: categoryFor(title),
+      category: ["Spor", "Teknoloji", "Müzik", "Mizah", "Eğlence"].includes(feed.category) ? feed.category : categoryFor(title, feed.category),
       region: "TR",
       tags: tagsFor(title),
       viralScore: calculateViralScore(Number.isFinite(views) ? views : null, publishedAt),
@@ -144,11 +152,11 @@ async function readYouTubeFeed(feed: (typeof YOUTUBE_FEEDS)[number]) {
   }).filter((item): item is VideoItem => item !== null);
 }
 
-async function readNews() {
+async function readNews(force = false) {
   let entries: string[] = [];
   for (const url of NEWS_FEEDS) {
     try {
-      const xml = await fetchText(url);
+      const xml = await fetchText(url, force);
       entries = xml.match(/<item(?:\s[^>]*)?>[\s\S]*?<\/item>/g) ?? [];
       if (entries.length) break;
     } catch { /* Bir kaynak erişilemezse izinli yedek RSS ile devam et. */ }
@@ -186,14 +194,15 @@ function buildTrends(videos: VideoItem[]) {
     .map(([topic, count], index) => ({ rank: index + 1, topic, count, direction: index < 4 ? "up" : "same" }));
 }
 
-export async function GET() {
-  if (memoryCache && Date.now() - memoryCache.at < CACHE_MS) {
+export async function GET(request: Request) {
+  const force = new URL(request.url).searchParams.has("refresh");
+  if (!force && memoryCache && Date.now() - memoryCache.at < CACHE_MS) {
     return Response.json(memoryCache.payload, { headers: { "x-viral-cache": "HIT", "cache-control": "public, max-age=120" } });
   }
 
   const results = await Promise.allSettled([
-    ...YOUTUBE_FEEDS.map(readYouTubeFeed),
-    readNews(),
+    ...YOUTUBE_FEEDS.map((feed) => readYouTubeFeed(feed, force)),
+    readNews(force),
   ]);
 
   const videos = results
@@ -227,5 +236,5 @@ export async function GET() {
     },
   };
   memoryCache = { at: Date.now(), payload };
-  return Response.json(payload, { headers: { "cache-control": "public, max-age=120, s-maxage=600, stale-while-revalidate=300", "x-viral-cache": "MISS" } });
+  return Response.json(payload, { headers: { "cache-control": force ? "no-store" : "public, max-age=120, s-maxage=600, stale-while-revalidate=300", "x-viral-cache": force ? "FORCED" : "MISS" } });
 }
