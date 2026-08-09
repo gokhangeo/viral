@@ -1,0 +1,11 @@
+{
+  "name": "VİRAL — Günün Sosyal Medya Gündemi",
+  "short_name": "VİRAL",
+  "description": "Günün öne çıkan videoları ve Türkiye gündemi.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#07090e",
+  "theme_color": "#ff3857",
+  "lang": "tr",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
