@@ -239,12 +239,14 @@ export async function GET(request: Request) {
 
   const newsResult = results.at(-1);
   const news = newsResult?.status === "fulfilled" ? newsResult.value as NewsItem[] : [];
-  const statuses = [{ service: "YouTube Türkiye Popüler", platform: "youtube" as const, ok: popularVideos.length > 0, count: popularVideos.length }, ...YOUTUBE_FEEDS.map((feed, index) => ({
-    service: feed.name,
-    platform: "youtube",
-    ok: results[index].status === "fulfilled",
-    count: results[index].status === "fulfilled" ? (results[index] as PromiseFulfilledResult<VideoItem[]>).value.length : 0,
-  }))];
+  const statuses = popularVideos.length
+    ? [{ service: "YouTube Türkiye Popüler", platform: "youtube" as const, ok: true, count: popularVideos.length }]
+    : YOUTUBE_FEEDS.map((feed, index) => ({
+        service: `${feed.name} · yedek`,
+        platform: "youtube" as const,
+        ok: results[index].status === "fulfilled",
+        count: results[index].status === "fulfilled" ? (results[index] as PromiseFulfilledResult<VideoItem[]>).value.length : 0,
+      }));
   statuses.push(
     { service: "X public discovery", platform: "x", ok: false, count: 0 },
     { service: "TikTok public discovery", platform: "tiktok", ok: false, count: 0 },
